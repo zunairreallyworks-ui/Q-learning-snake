@@ -27,22 +27,28 @@ def eval_greedy(env, Q, games=20):
     """Play with NO randomness (always take best action) to measure real skill."""
     scores = []
     for _ in range(games):
-        s = env.reset()
+        state = env.reset()
+        state_key = tuple(state)
+
         while True:
-            a = int(np.argmax(Q[s])) if s in Q else 1  # fallback = straight
-            s, r, done, info = env.step(a)
+            action = int(np.argmax(Q[state_key])) if state_key in Q else 1
+            next_state, reward, done, info = env.step(action)
+            state = next_state
+            state_key = tuple(state)
+
             if done:
                 scores.append(info.get("apples", 0))
                 break
+
     return float(np.mean(scores)), int(np.max(scores))
 
 def train_forever(
-    alpha=0.1,          # how strongly we learn from new info
-    gamma=0.9,          # how much we care about future reward
-    eps_start=0.02,     # start exploration from current level (since you already trained)
-    eps_end=0.005,      # minimum exploration rate
-    eps_decay=0.999999, # VERY slow decay for long running
-    print_every=10_000,
+    alpha=0.1,
+    gamma=0.9,
+    eps_start=0.02,
+    eps_end=0.005,
+    eps_decay=0.999999,
+    print_every=100,
     save_every=50_000,
     eval_every=100_000
 ):
@@ -56,39 +62,41 @@ def train_forever(
     start_time = time.time()
 
     try:
-        while True:  # run until you stop it
+        while True:
             episode += 1
+
             state = env.reset()
+            state_key = tuple(state)
+
             apples_this_ep = 0
             total_reward = 0.0
 
             while True:
-                # epsilon-greedy: sometimes random, otherwise best-known action
                 if random.random() < epsilon:
                     action = random.randint(0, 2)
                 else:
-                    action = int(np.argmax(Q[state])) if state in Q else 1  # safer fallback
+                    action = int(np.argmax(Q[state_key])) if state_key in Q else 1
 
                 next_state, reward, done, info = env.step(action)
+                next_state_key = tuple(next_state)
+
                 total_reward += reward
 
-                # Q-learning update
-                Qs = Q[state]
+                Qs = Q[state_key]
                 Qs[action] = Qs[action] + alpha * (
-                    reward + gamma * np.max(Q[next_state]) - Qs[action]
+                    reward + gamma * np.max(Q[next_state_key]) - Qs[action]
                 )
 
                 state = next_state
+                state_key = next_state_key
 
                 if done:
                     apples_this_ep = info.get("apples", 0)
                     best_apples = max(best_apples, apples_this_ep)
                     break
 
-            # decay epsilon once per episode (never below eps_end)
             epsilon = max(eps_end, epsilon * eps_decay)
 
-            # progress output
             if episode % print_every == 0:
                 minutes = (time.time() - start_time) / 60.0
                 print(
@@ -96,12 +104,10 @@ def train_forever(
                     f"| eps={epsilon:.4f} | states={len(Q):,} | mins={minutes:.1f}"
                 )
 
-            # checkpoint save
             if episode % save_every == 0:
                 save_q(Q, SAVE_PATH)
                 print(f"Saved checkpoint: {SAVE_PATH} (states={len(Q):,})")
 
-            # greedy evaluation (true performance, no randomness)
             if eval_every and episode % eval_every == 0:
                 avg_score, max_score = eval_greedy(env, Q, games=20)
                 print(f"GREEDY EVAL (20 games): avg={avg_score:.1f}, max={max_score}")
